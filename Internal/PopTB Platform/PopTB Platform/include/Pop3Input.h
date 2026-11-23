@@ -68,6 +68,12 @@ public:
 	static void								setDirectInput();
     static void                             ToggleInputModes();
 
+    // Pointer speed of the raw-input path, in percent: 100 is one raw count
+    // per framebuffer pixel. Clamped to 10..1000. The windows-message path is
+    // untouched: the OS already scales it.
+    static void                             setMouseSensitivityPercent(int percent);
+    static int                              getMouseSensitivityPercent();
+
     static bool                             isFirstChar();
     static const eastl::array<bool, MAX_KEYS> & getState();
     static const Pop3MouseWheel&            getMouseWheel();
@@ -89,6 +95,9 @@ private:
     static void                             handleTextInput(const char & c);
 
     static bool                             _UseWindowsMessages;
+    static int                              _mouseSensitivityPct;
+    static int                              _rawRemainderX;     // sub-pixel carry, 1/100 px
+    static int                              _rawRemainderY;
     static bool                             _firstChar;
     static char                             _waitChar;
     static bool                             _waiting;

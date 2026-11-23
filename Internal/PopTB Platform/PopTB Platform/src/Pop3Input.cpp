@@ -15,6 +15,9 @@ bool                       Pop3Input::_textMode = false;
 bool                       Pop3Input::_firstChar = false;
 bool                       Pop3Input::_waitingKey = false;
 bool                       Pop3Input::_UseWindowsMessages = false;
+int                        Pop3Input::_mouseSensitivityPct = 100;
+int                        Pop3Input::_rawRemainderX = 0;
+int                        Pop3Input::_rawRemainderY = 0;
 char                       Pop3Input::_waitChar = 0;
 Pop3Point                  Pop3Input::_mousePos;
 Pop3InputKey               Pop3Input::_waitKey = LB_KEY_NONE;
@@ -119,6 +122,25 @@ const UBYTE & Pop3Input::getFlags()
 Pop3Point * Pop3Input::getMouseXY()
 {
     return &_mousePos;
+}
+
+void Pop3Input::setMouseSensitivityPercent(int percent)
+{
+    if (percent < 10)
+        percent = 10;
+    else if (percent > 1000)
+        percent = 1000;
+    if (percent != _mouseSensitivityPct)
+    {
+        _mouseSensitivityPct = percent;
+        _rawRemainderX = 0;
+        _rawRemainderY = 0;
+    }
+}
+
+int Pop3Input::getMouseSensitivityPercent()
+{
+    return _mouseSensitivityPct;
 }
 
 void Pop3Input::setMousePointer(const Pop3Point *pos)
@@ -418,9 +440,22 @@ Pop3Result Pop3Input::ProcessEvent(Pop3WindowHandle hwnd, UINT msg, Pop3WParam w
                 }
                 else
                 {
-                    // Update Pointer Position (raw relative deltas accumulate here)
-                    _mousePos.X += raw->data.mouse.lLastX;
-                    _mousePos.Y += raw->data.mouse.lLastY;
+                    // Update Pointer Position (raw relative deltas accumulate here).
+                    // The sub-pixel remainder is carried so slow movement below
+                    // 100% is not rounded away.
+                    int dx = raw->data.mouse.lLastX;
+                    int dy = raw->data.mouse.lLastY;
+                    if (_mouseSensitivityPct != 100)
+                    {
+                        _rawRemainderX += dx * _mouseSensitivityPct;
+                        _rawRemainderY += dy * _mouseSensitivityPct;
+                        dx = _rawRemainderX / 100;
+                        dy = _rawRemainderY / 100;
+                        _rawRemainderX -= dx * 100;
+                        _rawRemainderY -= dy * 100;
+                    }
+                    _mousePos.X += dx;
+                    _mousePos.Y += dy;
                 }
 
                 // Clamp to the LAST valid pixel (ScreenW-1/ScreenH-1):
