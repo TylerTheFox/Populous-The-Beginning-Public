@@ -116,6 +116,7 @@ static_assert(sizeof(PW_U8) == 1 && sizeof(PW_S16) == 2 && sizeof(PW_U16) == 2, 
 #define CLIENT_REQUEST_SYNC_PACKET					(28)	// client asks host to send the level's referenced files
 #define CLIENT_MANIFEST_PACKET						(29)	// turn-1 compat gate: client announces its PeerCompatManifest
 #define CLIENT_SEED_ACK_PACKET						(30)	// 0000530: client echoes the seed it applied from the host's START
+#define SERVER_START_NOTICE_PACKET					(31)	// host tells the lobby why a Start press was refused; each client words it in its own language
 
 #define	PACKET_COMPRESS_FLAG						(1<<7)	// set if packet is compressed
 
@@ -366,6 +367,18 @@ struct ServerChangePacket
     PW_U8 Status[POP3WIRE_NETWORK_NUMBER_PLAYERS];
 };
 
+// SERVER_START_NOTICE_PACKET.Code values. The packet carries no text: the
+// receiver builds the sentence from its own language table.
+#define START_NOTICE_NOT_READY      (1)     // Slot = the player that has not clicked Ready
+
+struct ServerStartNoticePacket
+{
+    PW_U8 PacketType;
+    PW_U8 Code;
+    PW_U8 Slot;
+    PW_U8 Pad;
+};
+
 // ---- layout pins ------------------------------------------------------------
 // Sizes as produced by 32-bit MSVC natural alignment - the wire truth. Any
 // compiler/platform/arch that disagrees fails HERE, not on the wire.
@@ -377,6 +390,7 @@ static_assert(sizeof(PingPacket) == 2, "PingPacket wire size");
 static_assert(sizeof(PingDataPacket) == 22, "PingDataPacket wire size");
 static_assert(sizeof(ClientChangeReqPacket) == 2, "ClientChangeReqPacket wire size");
 static_assert(sizeof(ServerChangePacket) == 11, "ServerChangePacket wire size");
+static_assert(sizeof(ServerStartNoticePacket) == 4, "ServerStartNoticePacket wire size");
 static_assert(sizeof(ResyncReqPacket) == 8, "ResyncReqPacket wire size");
 static_assert(sizeof(LostGTReqPacket) == 8, "LostGTReqPacket wire size");
 static_assert(sizeof(ServerQuittingPacket) == 8, "ServerQuittingPacket wire size");
