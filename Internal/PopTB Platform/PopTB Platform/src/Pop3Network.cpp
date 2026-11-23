@@ -1411,7 +1411,11 @@ void Pop3Network::ParsePacket(char * buffer, DWORD buf_size, const char * peer_a
         break;
 
     case Pop3NetworkTypes::HOST_DELETE_PLAYER:
-        if (from_id < 0) return;
+        // Only the host defines the roster (mirror of the HOST_ADD_PLAYER /
+        // HOST_PLAYERS guards): on the host this would let any peer remove
+        // another player. Also needs the id byte.
+        if (am_host || from_id < 0 || buf_size < 3)
+            break;
         remove_player_impl(buffer[2]);
         break;
 
