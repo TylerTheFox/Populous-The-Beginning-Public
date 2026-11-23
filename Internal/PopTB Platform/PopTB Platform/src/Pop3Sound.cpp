@@ -1,9 +1,13 @@
 #include "Pop3Sound.h"
+#include "Pop3Debug.h"
 #include <SFML/Audio.hpp>
 #include <SFML/Audio/PlaybackDevice.hpp>
+#include <SFML/System/Err.hpp>
 
 #include <Poco/UnicodeConverter.h>
 #include <filesystem>
+#include <mutex>
+#include <streambuf>
 #include <string>
 #include <vector>
 
@@ -14,6 +18,59 @@ static std::filesystem::path widenPath(const char* utf8)
 	std::wstring wide;
 	Poco::UnicodeConverter::toUTF16(std::string(utf8), wide);
 	return std::filesystem::path(wide);
+}
+
+// SFML reports every audio failure (unreadable or undecodable file, no output
+// device, backend start-up) only on sf::err(), which is stderr and invisible in
+// a windowed build. Forward it to the game log so a silent install leaves a
+// trace. Installed lazily on first use, never from a static initialiser. The
+// sink is leaked on purpose: SFML's audio thread may still write to it while
+// statics are being destroyed.
+namespace
+{
+    class SfmlErrToLog : public std::streambuf
+    {
+    public:
+        int_type overflow(int_type c) override
+        {
+            std::lock_guard<std::mutex> lock(m_mu);
+            if (c == traits_type::eof())
+                return traits_type::not_eof(c);
+            if (c == '\n')
+                emitLine();
+            else if (m_line.size() < 512)
+                m_line.push_back(static_cast<char>(c));
+            return c;
+        }
+
+        int sync() override
+        {
+            std::lock_guard<std::mutex> lock(m_mu);
+            emitLine();
+            return 0;
+        }
+
+    private:
+        void emitLine()
+        {
+            if (m_line.empty())
+                return;
+            Pop3Debug::trace("[audio] %s", m_line.c_str());
+            m_line.clear();
+        }
+
+        std::mutex  m_mu;
+        std::string m_line;
+    };
+
+    void installErrSink()
+    {
+        static bool installed = false;
+        if (installed)
+            return;
+        installed = true;
+        sf::err().rdbuf(new SfmlErrToLog());
+    }
 }
 
 static sf::SoundBuffer* asBuffer(void* p) { return static_cast<sf::SoundBuffer*>(p); }
@@ -65,6 +122,7 @@ Pop3SoundBuffer& Pop3SoundBuffer::operator=(Pop3SoundBuffer&& other) noexcept
 
 bool Pop3SoundBuffer::loadFromFile(const char* path)
 {
+	installErrSink();
 	return asBuffer(impl)->loadFromFile(widenPath(path));
 }
 
@@ -86,6 +144,7 @@ Pop3SoundChannel::~Pop3SoundChannel()
 
 void Pop3SoundChannel::setBuffer(const Pop3SoundBuffer& buffer)
 {
+	installErrSink();
 	if (!impl)
 		impl = new sf::Sound(*asBuffer(buffer.impl));
 	else
@@ -183,6 +242,7 @@ Pop3MusicStream::~Pop3MusicStream()
 
 bool Pop3MusicStream::openFromFile(const char* path)
 {
+	installErrSink();
 	if (!impl)
 		impl = new sf::Music();
 	return asMusic(impl)->openFromFile(widenPath(path));
@@ -285,6 +345,7 @@ static std::string              s_currentDeviceName;
 
 int Pop3AudioDevice::getDeviceCount()
 {
+	installErrSink();
 	s_playbackDevices = sf::PlaybackDevice::getAvailableDevices();
 	return static_cast<int>(s_playbackDevices.size());
 }
@@ -298,6 +359,7 @@ const char* Pop3AudioDevice::getDeviceName(int index)
 
 bool Pop3AudioDevice::setDevice(const char* name)
 {
+	installErrSink();
 	if (!name || !name[0])
 		return setDeviceToDefault();
 	return sf::PlaybackDevice::setDevice(std::string(name));
