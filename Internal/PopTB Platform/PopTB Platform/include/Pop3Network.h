@@ -46,6 +46,7 @@ typedef void (NET_CALLBACK *NetworkPingCallback)(WORD id, WORD seq, DWORD rondtr
 #define	NET_ALLPLAYERS						(0xffffffff)
 #define	NET_SERVERPLAYERS					(0xfffffffe)
 #define CHAT_ALL                            (0xff)
+#define POP3NETWORK_MAX_CHAT_CHARS          (255)  // UTF-16 code units per chat line on the wire, excluding the terminator
 #define CONNECT_INTERVAL                    (2)
 #define CONNECT_ATTEMPTS                    (10)
 #define DATA_NOT_SET                        (-1)
@@ -523,6 +524,8 @@ private:
     // the shared gnsi.Net.PlayerInfo[] layout is unchanged.
     std::map<SWORD, ULONGLONG> m_spectator_last_contact;
     ULONGLONG                  m_last_spectator_sweep_ms = 0;
+
+    bool                                            is_host_peer(SWORD id);
 
     // Utility Functions
     void                                            send_remove_player(SWORD player_id);

@@ -275,15 +275,19 @@ int Pop3Network::SendData(DWORD to_id, void * dataPtr, DWORD size)
 int Pop3Network::SendChat(BYTE chat_targets, const UNICODE_CHAR * message)
 {
     char buf[MAX_PACKET_SIZE];
-    int len = sizeof(UNICODE_CHAR) * (std::char_traits<UNICODE_CHAR>::length(message) + 1);
+    size_t chars = std::char_traits<UNICODE_CHAR>::length(message);
+    if (chars > POP3NETWORK_MAX_CHAT_CHARS)
+        chars = POP3NETWORK_MAX_CHAT_CHARS;
+    int len = static_cast<int>(sizeof(UNICODE_CHAR) * (chars + 1));
     buf[0] = static_cast<char>(player_num); // from
     buf[1] = chat_targets; // to
     // Add self to the 0..N-1 target bitmask. A spectator (id >= NETWORK_NUMBER_
     // PLAYERS) has no bit here and only ever uses CHAT_ALL, and (1 << id) would
     // be out of range / UB for a large spectator id, so skip the shift for it.
-    if (player_num < NETWORK_NUMBER_PLAYERS)
+    if (player_num >= 0 && player_num < NETWORK_NUMBER_PLAYERS)
         buf[1] |= (1 << player_num);
-    memcpy(&buf[2], reinterpret_cast<const char*>(message), len);
+    memcpy(&buf[2], reinterpret_cast<const char*>(message), sizeof(UNICODE_CHAR) * chars);
+    memset(&buf[2 + sizeof(UNICODE_CHAR) * chars], 0, sizeof(UNICODE_CHAR));
     if (am_host)
     {
         ProcessChat(buf, len + 2);
@@ -598,10 +602,11 @@ int Pop3Network::ProcessChat(const char * buf, int buf_len)
     // If message is from or to me. A local spectator (player_num >= NETWORK_
     // NUMBER_PLAYERS) has no bit in the 0..N-1 mask and (1 << player_num) would
     // be UB, so it receives all-chat via the CHAT_ALL check instead.
-    bool to_me = (buf[0] == player_num);
+    const BYTE author = static_cast<BYTE>(buf[0]);
+    bool to_me = (author == static_cast<BYTE>(player_num));
     if (!to_me)
     {
-        if (player_num < NETWORK_NUMBER_PLAYERS)
+        if (player_num >= 0 && player_num < NETWORK_NUMBER_PLAYERS)
             to_me = ((buf[1] & (1 << player_num)) > 0);
         else
             to_me = (static_cast<BYTE>(buf[1]) == static_cast<BYTE>(CHAT_ALL));
@@ -610,7 +615,7 @@ int Pop3Network::ProcessChat(const char * buf, int buf_len)
     {
         //if (!is_blocked(buf[0]))
         {
-            ProcessPopData(buf[0], const_cast<char*>(&buf[2]), buf_len - 2, (int)Pop3NetworkTypes::POP_CHAT, reinterpret_cast<const void*>(&buf[1]));
+            ProcessPopData(author, const_cast<char*>(&buf[2]), buf_len - 2, (int)Pop3NetworkTypes::POP_CHAT, reinterpret_cast<const void*>(&buf[1]));
         }
     }
     return TRUE;
@@ -659,6 +664,17 @@ SWORD Pop3Network::get_player_id(const char * peer_address, UWORD peer_port)
         }
     }
     return -1;
+}
+
+bool Pop3Network::is_host_peer(SWORD id)
+{
+    Poco::Mutex::ScopedLock lock(players_mu);
+    for (const auto& player : players)
+    {
+        if (player.second.inUse && player.second.host && player.second.uniquePlayerId == id)
+            return true;
+    }
+    return false;
 }
 
 // Build-config signature for the join handshake (see check_join_request). The
@@ -1046,6 +1062,35 @@ SWORD Pop3Network::add_player(const char * peer_address, UWORD peer_port, SWORD 
         }
     }
 
+    if (!am_host && !is_host)
+    {
+        // A joiner that asked for the spectator slot is placed outside the game
+        // slots by the host. Accepting its own record inside a game slot would
+        // stack it on a real player in every slot-indexed view.
+        if (GamePtrs.RequestedPlayerNum && *GamePtrs.RequestedPlayerNum == SPECTATOR_SLOT
+            && player_name == my_name && player_number < NETWORK_NUMBER_PLAYERS)
+        {
+            Pop3Debug::trace("Roster record refused: spectator %ls was given game slot %d", player_name, player_number);
+            return -1;
+        }
+
+        // The host gives each id to exactly one peer. The map is keyed by name,
+        // so a stale entry that still holds this id under another name would
+        // otherwise share it and the slot-indexed views would pick one by name
+        // order.
+        for (auto it = players.begin(); it != players.end();)
+        {
+            if (it->second.inUse && it->second.uniquePlayerId == player_number
+                && it->first != my_name && it->first != player_name)
+            {
+                Pop3Debug::trace("Roster: dropping stale %ls, id %d now belongs to %ls", it->first.c_str(), player_number, player_name);
+                it = players.erase(it);
+            }
+            else
+                ++it;
+        }
+    }
+
     POP3NETWORK_PLAYERINFO player{};
     player.inUse = TRUE;
     player.uniquePlayerId = player_number;
@@ -1425,8 +1470,34 @@ void Pop3Network::ParsePacket(char * buffer, DWORD buf_size, const char * peer_a
         break;
 
     case Pop3NetworkTypes::POP_CHAT:
-        ProcessChat(&buffer[2], buf_size - 2);
+    {
+        // Payload: [author][targets][UTF-16 text]. The author byte is sender
+        // supplied, so it is never relayed as received: the host replaces it
+        // with the id of the registered peer the datagram really came from, and
+        // a client accepts chat only from the host that did that replacement.
+        const DWORD header = 2;
+        const DWORD payload = buf_size - 2;
+        if (from_id < 0 || payload < header + sizeof(UNICODE_CHAR))
+            return;
+        if (!am_host && !is_host_peer(from_id))
+            return;
+
+        alignas(UNICODE_CHAR) char chat[MAX_PACKET_SIZE];
+        DWORD chars = (payload - header) / sizeof(UNICODE_CHAR);
+        if (chars > POP3NETWORK_MAX_CHAT_CHARS)
+            chars = POP3NETWORK_MAX_CHAT_CHARS;
+        memcpy(chat, &buffer[2], header + chars * sizeof(UNICODE_CHAR));
+        memset(&chat[header + chars * sizeof(UNICODE_CHAR)], 0, sizeof(UNICODE_CHAR));
+        if (am_host)
+        {
+            chat[0] = static_cast<char>(from_id);
+            // A spectator has no bit in the game-slot target mask.
+            if (from_id >= NETWORK_NUMBER_PLAYERS)
+                chat[1] = static_cast<char>(CHAT_ALL);
+        }
+        ProcessChat(chat, static_cast<int>(header + (chars + 1) * sizeof(UNICODE_CHAR)));
         break;
+    }
     case Pop3NetworkTypes::HOST_READY_FOR_FILE_TRANSFER:
         filetransfer_client_process_fileheader(peer_address, peer_port, &buffer[2], buf_size - 2);
         break;
