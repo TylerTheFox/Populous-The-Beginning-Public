@@ -9,6 +9,7 @@
 #include <d3d9.h>
 #include <windows.h>
 #include <d3dx9.h>
+#include "Pop3ShaderCompile.h"
 #include <cstring>
 #include <cstdio>
 #include "../../../../Tracy.h"
@@ -591,12 +592,12 @@ bool Pop3Screen::createPaletteShader()
         "  return tex2D(palTex, float2(u, 0.5));\n"
         "}\n";
 
-    LPD3DXBUFFER code = nullptr, err = nullptr;
-    HRESULT hr = D3DXCompileShader(kSrc, (UINT)strlen(kSrc), nullptr, nullptr,
-                                   "main", "ps_2_0", 0, &code, &err, nullptr);
+    Pop3ShaderCompile::IBlob* code = nullptr;
+    Pop3ShaderCompile::IBlob* err = nullptr;
+    HRESULT hr = Pop3ShaderCompile::compile("gpupal", kSrc, "main", "ps_2_0", &code, &err);
     if (FAILED(hr) || !code)
     {
-        if (err) { Pop3Debug::trace("[gpupal] ps compile failed: %s\n", (const char*)err->GetBufferPointer()); err->Release(); }
+        if (err) err->Release();
         if (code) code->Release();
         return false;
     }
