@@ -429,6 +429,18 @@ bool Pop3Screen::createDevice()
 
     if (FAILED(hr) && behaviour == D3DCREATE_HARDWARE_VERTEXPROCESSING)
     {
+        // An exclusive device can be refused for a moment while the previous
+        // device is still being released; retry the same mode once before
+        // degrading to MIXED.
+        Pop3Debug::trace("Pop3Screen: hardware vertex processing CreateDevice failed (hr=0x%08X), retrying", (unsigned)hr);
+        Sleep(100);
+        pp = pp_pristine;
+        hr = s_pD3D->CreateDevice(D3DADAPTER_DEFAULT, D3DDEVTYPE_HAL,
+            (HWND)s_hWnd, behaviour, &pp, &s_pDevice);
+    }
+    if (FAILED(hr) && behaviour == D3DCREATE_HARDWARE_VERTEXPROCESSING)
+    {
+        Pop3Debug::trace("Pop3Screen: hardware vertex processing retry failed (hr=0x%08X), trying mixed", (unsigned)hr);
         pp = pp_pristine;
         behaviour = D3DCREATE_MIXED_VERTEXPROCESSING;
         hr = s_pD3D->CreateDevice(D3DADAPTER_DEFAULT, D3DDEVTYPE_HAL,
