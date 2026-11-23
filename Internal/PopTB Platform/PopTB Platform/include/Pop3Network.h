@@ -41,6 +41,7 @@ typedef void (NET_CALLBACK *NetworkPingCallback)(WORD id, WORD seq, DWORD rondtr
 #define POP3NETWORK_DENY_FULL               (2)   // lobby size cap reached (3c; spectators exempt)
 #define POP3NETWORK_DENY_NAME               (3)   // player name already in use by a different peer
 #define POP3NETWORK_DENY_NOTREADY           (4)   // 0002583: host up but lobby not ready yet (pre-init); client retries (transient)
+#define POP3NETWORK_DENY_STARTED            (5)   // same build, but the host closed the lobby because the game has started
 #define	POP3NETWORK_MAX_SESSION_NAME_LENGTH (64)
 #define	POP3NETWORK_MAX_PLAYER_NAME_LENGTH  (32)
 #define	NET_ALLPLAYERS						(0xffffffff)

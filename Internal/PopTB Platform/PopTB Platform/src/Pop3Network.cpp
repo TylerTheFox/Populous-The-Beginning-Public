@@ -812,10 +812,15 @@ void Pop3Network::check_join_request(const char * peer_address, UWORD peer_port,
         const char reason = POP3NETWORK_DENY_NOTREADY;
         Send(-1, peer_address, peer_port, Pop3NetworkTypes::HOST_DENY_JOIN, &reason, 1);
     }
+    else if (version_ok)
+    {
+        // Same build, lobby deliberately closed: the game has already started.
+        Pop3Debug::trace("NET_HOST_DENY_JOIN (game already started)");
+        const char reason = POP3NETWORK_DENY_STARTED;
+        Send(-1, peer_address, peer_port, Pop3NetworkTypes::HOST_DENY_JOIN, &reason, 1);
+    }
     else
     {
-        // Genuine version mismatch, OR a same-build join to a deliberately
-        // closed lobby (game already started): definitive version deny.
         Pop3Debug::trace("NET_HOST_DENY_JOIN (version)");
         const char reason = POP3NETWORK_DENY_VERSION;
         Send(-1, peer_address, peer_port, Pop3NetworkTypes::HOST_DENY_JOIN, &reason, 1);
@@ -1405,7 +1410,7 @@ void Pop3Network::ParsePacket(char * buffer, DWORD buf_size, const char * peer_a
         // Unknown future reasons collapse to version (the generic "can't join
         // this host" bucket) rather than passing arbitrary bytes to the UI.
         const int reason = (raw == POP3NETWORK_DENY_PASSWORD || raw == POP3NETWORK_DENY_FULL
-                         || raw == POP3NETWORK_DENY_NAME)
+                         || raw == POP3NETWORK_DENY_NAME || raw == POP3NETWORK_DENY_STARTED)
             ? raw : POP3NETWORK_DENY_VERSION;
         m_join_deny_reason.store(reason);
         server_status = (reason == POP3NETWORK_DENY_PASSWORD) ? Pop3ErrorStatusCodes::BAD_PASSWORD
@@ -1414,7 +1419,8 @@ void Pop3Network::ParsePacket(char * buffer, DWORD buf_size, const char * peer_a
         Pop3Debug::trace("NET_HOST_DENY_JOIN reason=%s",
                          reason == POP3NETWORK_DENY_PASSWORD ? "password"
                        : reason == POP3NETWORK_DENY_FULL ? "lobby full"
-                       : reason == POP3NETWORK_DENY_NAME ? "name in use" : "version");
+                       : reason == POP3NETWORK_DENY_NAME ? "name in use"
+                       : reason == POP3NETWORK_DENY_STARTED ? "game already started" : "version");
         break;
     }
 
