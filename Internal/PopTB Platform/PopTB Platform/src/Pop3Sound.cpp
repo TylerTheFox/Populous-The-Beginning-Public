@@ -305,8 +305,14 @@ bool Pop3AudioDevice::setDevice(const char* name)
 
 bool Pop3AudioDevice::setDeviceToDefault()
 {
+#if SFML_VERSION_MAJOR > 3 || (SFML_VERSION_MAJOR == 3 && SFML_VERSION_MINOR >= 1)
+	// Select the default by null id, not by name: a named device disables the OS's stream re-routing.
+	return sf::PlaybackDevice::setDeviceToDefault();
+#else
+	// SFML < 3.1 (x64 still links 3.0.2) has no setDeviceToDefault(): the default can only be pinned by name.
 	auto def = sf::PlaybackDevice::getDefaultDevice();
 	return def.has_value() ? sf::PlaybackDevice::setDevice(*def) : false;
+#endif
 }
 
 bool Pop3AudioDevice::isCurrentDeviceDefault()
