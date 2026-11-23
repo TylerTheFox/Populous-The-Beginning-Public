@@ -196,7 +196,10 @@ TbError rangeChecking(long x, long y, SINT GraphicsWindowX, SINT GraphicsWindowY
 
 	if ((sprWd < 1) || (sprHt < 1))
 	{
-		Pop3Debug::trace("Zero size sprite (%d,%d)", sprWd, sprHt);
+		// Empty glyphs and padding sprites reach this every frame.
+		static unsigned s_zeroSizeTraces = 0;
+		if (s_zeroSizeTraces++ < 8)
+			Pop3Debug::trace("Zero size sprite (%d,%d)", sprWd, sprHt);
 		return LB_OK_NO_DRAW;
 	}
 
