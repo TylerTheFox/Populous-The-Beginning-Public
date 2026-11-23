@@ -392,6 +392,10 @@ public:
     void                                            AbortHostClaim() { m_claiming.store(false); m_claim_succeeded.store(false); m_lobbyreg_armed = false; am_host = false; }
     bool                                            HostClaimSucceeded() const { return m_claim_succeeded.load(); }
 
+    // True once the host's own CLIENT_QUIT reached this joiner: the host left the
+    // session on purpose, so no further turn packets will ever arrive.
+    bool                                            HostQuitReceived() const { return m_host_quit_received.load(); }
+
     // Host left a hosted federated game: ask the receive thread to emit one
     // LOBBY_CLOSE and disarm the keepalive so the lobby reaps immediately (no
     // zombie). No-op for joiners / non-federated hosts (armed only for a host).
@@ -491,6 +495,7 @@ protected:
     ULONGLONG                                       m_claim_last_ms = 0;         // network thread only
     std::atomic<bool>                               m_claim_succeeded{ false };  // net thread -> polled by game
     std::atomic<bool>                               m_lobby_leave_requested{ false }; // game -> net: LOBBY_CLOSE + disarm now
+    std::atomic<bool>                               m_host_quit_received{ false };    // net thread -> polled by game
     int                                             m_lobby_close_left = 0;           // net thread: LOBBY_CLOSE resends remaining (UDP is lossy)
 
     void                                            ParsePacket(char* buffer, DWORD buf_size, const char* peer_address, UWORD peer_port);

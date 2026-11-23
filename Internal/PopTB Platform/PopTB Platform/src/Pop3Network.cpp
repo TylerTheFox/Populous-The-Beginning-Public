@@ -299,10 +299,17 @@ void Pop3Network::DestroySession()
 {
     Pop3Debug::trace("Player %d is quitting as %d", player_num, am_host);
 
-    if (am_host)
-        Send(NET_ALLPLAYERS, Pop3NetworkTypes::CLIENT_QUIT);
-    else
-        Send(NET_SERVERPLAYERS, Pop3NetworkTypes::CLIENT_QUIT);
+    // One datagram is easily lost and nothing acknowledges it. Receivers drop
+    // the repeats: the sender is already gone from their roster after the first.
+    for (int attempt = 0; attempt < 3; attempt++)
+    {
+        if (am_host)
+            Send(NET_ALLPLAYERS, Pop3NetworkTypes::CLIENT_QUIT);
+        else
+            Send(NET_SERVERPLAYERS, Pop3NetworkTypes::CLIENT_QUIT);
+        if (attempt < 2)
+            Poco::Thread::sleep(10);
+    }
 
     network_status = NetworkStatus::Disconnected;
 }
@@ -1295,10 +1302,28 @@ void Pop3Network::ParsePacket(char * buffer, DWORD buf_size, const char * peer_a
         break;
 
     case Pop3NetworkTypes::CLIENT_QUIT:
-        if (from_id < 0) return;
+    {
+        if (from_id < 0)
+        {
+            Pop3Debug::trace("CLIENT_QUIT from unknown peer %s:%d ignored", peer_address, (int)peer_port);
+            return;
+        }
+        bool from_host = false;
+        {
+            Poco::Mutex::ScopedLock lock(players_mu);
+            for (auto& p : players)
+                if (p.second.inUse && p.second.uniquePlayerId == from_id && p.second.host)
+                    from_host = true;
+        }
+        if (from_host && !am_host)
+        {
+            m_host_quit_received.store(true);
+            Pop3Debug::trace("Host left the session (CLIENT_QUIT received)");
+        }
         send_remove_player(from_id);
         remove_player_impl(from_id);
         break;
+    }
 
     case Pop3NetworkTypes::HOST_ACCEPT_JOIN:
         if (am_host)
