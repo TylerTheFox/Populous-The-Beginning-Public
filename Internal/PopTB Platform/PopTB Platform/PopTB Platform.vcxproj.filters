@@ -175,6 +175,7 @@
       <Filter>Headers</Filter>
     </ClInclude>
     <ClInclude Include="include\Pop3Screen.h" />
+    <ClInclude Include="include\Pop3ShaderCompile.h" />
     <ClInclude Include="include\Pop3Platform_Win32.h" />
   </ItemGroup>
   <ItemGroup>

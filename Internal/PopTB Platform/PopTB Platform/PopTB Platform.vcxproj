@@ -82,6 +82,7 @@
     <ClInclude Include="include\Pop3Rect.h" />
     <ClInclude Include="include\Pop3RenderArea.h" />
     <ClInclude Include="include\Pop3Screen.h" />
+    <ClInclude Include="include\Pop3ShaderCompile.h" />
     <ClInclude Include="include\Pop3ScreenMode.h" />
     <ClInclude Include="include\_drawdef.h" />
     <ClInclude Include="include\lblib2.h" />
