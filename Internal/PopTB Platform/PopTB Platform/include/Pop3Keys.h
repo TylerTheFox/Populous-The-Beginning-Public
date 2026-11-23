@@ -139,9 +139,9 @@ typedef enum Pop3InputKey
     // Keyboard codes
     LB_KEY_ESC = 0x1B,           // VK_ESCAPE
     LB_KEY_MINUS = 0xBD,         // VK_OEM_MINUS
-    LB_KEY_NUM_MINUS = LB_KEY_MINUS,
+    LB_KEY_NUM_MINUS = 0x6D,     // VK_SUBTRACT
     LB_KEY_EQUAL = 0xBB,         // VK_OEM_PLUS
-    LB_KEY_NUM_PLUS = LB_KEY_EQUAL,
+    LB_KEY_NUM_PLUS = 0x6B,      // VK_ADD
     LB_KEY_BACKSPACE = 0x08,     // VK_BACK
     LB_KEY_TAB = 0x09,           // VK_TAB
 
@@ -184,7 +184,7 @@ typedef enum Pop3InputKey
     LB_KEY_Z,
 
     LB_KEY_LSBRACKET = 0xDB,    // VK_OEM_4
-    LB_KEY_RSBRACKET = 0xDE,    // VK_OEM_6
+    LB_KEY_RSBRACKET = 0xDD,    // VK_OEM_6
     LB_KEY_RETURN = 0x0D,       // VK_RETURN
     LB_KEY_NUM_ENTER = LB_KEY_RETURN,
     LB_KEY_LCONTROL = 0xA2,     // VK_LCONTROL
@@ -192,10 +192,10 @@ typedef enum Pop3InputKey
     LB_KEY_QUOTE = 0xDF,        // VK_OEM_8
     LB_KEY_QUOTE2 = 0xC0,       // VK_OEM_3
     LB_KEY_LSHIFT = 0xA0,       // VK_LSHIFT
-    LB_KEY_HASH = 0xDE,         // VK_OEM_6
+    LB_KEY_HASH = 0xDE,         // VK_OEM_7
     LB_KEY_COMMA = 0xBC,        // VK_OEM_COMMA
     LB_KEY_DOT = 0xBE,          // VK_OEM_PERIOD
-    LB_KEY_NUM_DOT = LB_KEY_DOT,
+    LB_KEY_NUM_DOT = 0x6E,      // VK_DECIMAL
     LB_KEY_SLASH = 0xBF,        // VK_OEM_2
     LB_KEY_RSHIFT = 0xA1,       // VK_RSHIFT
     LB_KEY_LALT = 0xA4,         // VK_LMENU
