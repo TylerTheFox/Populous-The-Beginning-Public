@@ -366,8 +366,8 @@ void Pop3Input::handleAnsiChar(Pop3WParam wParam)
     wchar_t wide = 0;
     if (count == 1 && bytes[0] < 0x80)
         wide = bytes[0];
-    else if (MultiByteToWideChar(CP_ACP, 0, reinterpret_cast<const char*>(bytes), count, &wide, 1) != 1)
-        return;
+    else if (MultiByteToWideChar(CP_ACP, 0, reinterpret_cast<const char*>(bytes), count, &wide, 1) != 1 || wide == 0xFFFD)
+        return;   // not convertible (a lone byte of a multi-byte sequence): drop it
 
     handleTextInput(wide, count == 1 ? static_cast<char>(bytes[0]) : static_cast<char>(0));
 }
