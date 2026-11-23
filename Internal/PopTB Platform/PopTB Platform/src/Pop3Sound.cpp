@@ -342,6 +342,9 @@ void Pop3AudioListener::getDirection(float& x, float& y, float& z)
 // screen is open (the game copies what it persists).
 static std::vector<std::string> s_playbackDevices;
 static std::string              s_currentDeviceName;
+// True once a device was selected by name. Until then the engine still holds
+// its initial device, which follows the OS default and re-routes with it.
+static bool                     s_deviceChosenByName = false;
 
 int Pop3AudioDevice::getDeviceCount()
 {
@@ -362,16 +365,27 @@ bool Pop3AudioDevice::setDevice(const char* name)
 	installErrSink();
 	if (!name || !name[0])
 		return setDeviceToDefault();
-	return sf::PlaybackDevice::setDevice(std::string(name));
+	const bool ok = sf::PlaybackDevice::setDevice(std::string(name));
+	if (ok)
+		s_deviceChosenByName = true;
+	return ok;
 }
 
 bool Pop3AudioDevice::setDeviceToDefault()
 {
 #if SFML_VERSION_MAJOR > 3 || (SFML_VERSION_MAJOR == 3 && SFML_VERSION_MINOR >= 1)
 	// Select the default by null id, not by name: a named device disables the OS's stream re-routing.
-	return sf::PlaybackDevice::setDeviceToDefault();
+	const bool ok = sf::PlaybackDevice::setDeviceToDefault();
+	if (ok)
+		s_deviceChosenByName = false;
+	return ok;
 #else
-	// SFML < 3.1 (x64 still links 3.0.2) has no setDeviceToDefault(): the default can only be pinned by name.
+	// SFML < 3.1 (x64 still links 3.0.2) has no setDeviceToDefault(): the default can only be pinned by name,
+	// and a pinned device stops following the OS default. While no device was chosen by name the engine is
+	// still on its initial, re-routing default, so asking for the default is already satisfied - pinning it
+	// here would only remove the re-routing.
+	if (!s_deviceChosenByName)
+		return true;
 	auto def = sf::PlaybackDevice::getDefaultDevice();
 	return def.has_value() ? sf::PlaybackDevice::setDevice(*def) : false;
 #endif
