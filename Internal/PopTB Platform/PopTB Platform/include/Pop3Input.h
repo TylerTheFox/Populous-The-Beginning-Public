@@ -23,6 +23,10 @@
 typedef std::function<BOOL(Pop3InputKey, BOOL, void *)>             OnKeyChangeFunc;
 typedef std::function<BOOL(Pop3InputKey, BOOL, SINT, SINT, void *)> OnMouseChangeFunc;
 typedef std::function<void(const char &)>                           OnCharMsg;
+// Typed character as a UTF-16 unit, plus its single-byte form in the system
+// code page (0 when the character has none). The 1998 text paths index
+// single-byte font glyphs and want the byte; Unicode consumers want the unit.
+typedef std::function<void(wchar_t, char)>                          OnWideCharMsg;
 
 typedef struct Pop3InputDispatchTable
 {
@@ -37,6 +41,7 @@ typedef struct Pop3InputGameData
     SWORD*                                  ScreenW;
     SWORD*                                  ScreenH;
     bool*                                   InvertMouseButtons;
+    OnWideCharMsg                           OnWideMsg;      // preferred over Onmsg when set
 } Pop3InputGameData;
 
 struct Pop3MouseWheel
@@ -93,6 +98,10 @@ private:
     static Pop3InputKey                     sortOutSpecialKeys(const Pop3WParam & wParam, const USHORT & KeyboardFlags, const USHORT & makeCode, const bool & down);
 #endif
     static void                             handleTextInput(const char & c);
+    static void                             handleTextInput(wchar_t wide, char ansi);
+#if !POP3_BUILD_USE_SDL2
+    static void                             handleAnsiChar(Pop3WParam wParam);
+#endif
 
     static bool                             _UseWindowsMessages;
     static int                              _mouseSensitivityPct;

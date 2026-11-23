@@ -305,7 +305,73 @@ void Pop3Input::handleTextInput(const char & c)
     }
 }
 
+void Pop3Input::handleTextInput(wchar_t wide, char ansi)
+{
+    if (_textMode)
+    {
+        if (_waiting)
+        {
+            _waitChar = ansi;
+            _waiting = false;
+        }
+
+        if (_ptrs.OnWideMsg)
+            _ptrs.OnWideMsg(wide, ansi);
+        else
+            _ptrs.Onmsg(ansi);
+
+        _firstChar = false;
+    }
+}
+
 #if !POP3_BUILD_USE_SDL2
+// The game window class is ANSI, so WM_CHAR carries bytes of the system code
+// page: a DBCS character arrives as a lead and a trail byte (or as one 16-bit
+// value). Convert to UTF-16 here so no consumer sees a sign-extended byte.
+void Pop3Input::handleAnsiChar(Pop3WParam wParam)
+{
+    static unsigned char lead = 0;
+    unsigned char bytes[2] = {};
+    int count = 0;
+
+    if (wParam > 0xFF)
+    {
+        bytes[0] = static_cast<unsigned char>((wParam >> 8) & 0xFF);
+        bytes[1] = static_cast<unsigned char>(wParam & 0xFF);
+        count = 2;
+        lead = 0;
+    }
+    else
+    {
+        const unsigned char b = static_cast<unsigned char>(wParam);
+        if (lead)
+        {
+            bytes[0] = lead;
+            bytes[1] = b;
+            count = 2;
+            lead = 0;
+        }
+        else if (b >= 0x80 && IsDBCSLeadByte(b))
+        {
+            lead = b;
+            return;
+        }
+        else
+        {
+            bytes[0] = b;
+            count = 1;
+        }
+    }
+
+    wchar_t wide = 0;
+    if (count == 1 && bytes[0] < 0x80)
+        wide = bytes[0];
+    else if (MultiByteToWideChar(CP_ACP, 0, reinterpret_cast<const char*>(bytes), count, &wide, 1) != 1)
+        return;
+
+    handleTextInput(wide, count == 1 ? static_cast<char>(bytes[0]) : static_cast<char>(0));
+}
+
 Pop3Result Pop3Input::ProcessEvent(Pop3WindowHandle hwnd, UINT msg, Pop3WParam wParam, Pop3LParam lParam)
 {
     static const Pop3InputDispatchTable * dispatchPtr;
@@ -530,7 +596,7 @@ Pop3Result Pop3Input::ProcessEvent(Pop3WindowHandle hwnd, UINT msg, Pop3WParam w
         }
         return 0;
     case WM_CHAR:
-        Pop3Input::handleTextInput(static_cast<char>(wParam));
+        Pop3Input::handleAnsiChar(wParam);
         return 0;
     default:;
     }
