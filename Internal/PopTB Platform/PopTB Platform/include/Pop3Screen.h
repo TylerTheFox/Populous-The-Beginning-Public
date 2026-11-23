@@ -185,6 +185,25 @@ public:
     // feed these into the deterministic sim.
     static void getFrameTimingMs(double& convertUpload, double& hwDraw,
                                  double& present, double& frameTotal, double& fps);
+    // Time spent in the maxfps limiter loop inside present(), averaged over
+    // the same 1s window. It is NOT part of getFrameTimingMs()'s `present`
+    // (that is the Present() call alone) but is part of `frameTotal`.
+    static double getLimiterWaitMs();
+
+    // Frame-period (present-to-present) distribution since the last
+    // resetFrameStats(): 0.5 ms bins up to 250 ms, slower frames share the
+    // last bin. A match-length view where the 1s window shows only the final
+    // second. Percentiles are bin midpoints. LOCAL-ONLY, like the above.
+    struct FrameStats
+    {
+        unsigned frames       = 0;
+        double   p50Ms        = 0.0;
+        double   p95Ms        = 0.0;
+        double   p99Ms        = 0.0;
+        double   shareOver33Ms = 0.0;   // fraction of frames slower than 33 ms
+    };
+    static void       resetFrameStats();
+    static FrameStats getFrameStats();
     // ---------------------------------------------------------------
     //  Device identity latch (telemetry)
     // ---------------------------------------------------------------

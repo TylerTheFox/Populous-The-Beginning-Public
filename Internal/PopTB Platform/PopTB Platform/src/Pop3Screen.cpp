@@ -108,6 +108,13 @@ namespace {
     int    _pp_accCount = 0;
 
     double _pp_avgConvert = 0.0, _pp_avgDraw = 0.0, _pp_avgPresent = 0.0, _pp_avgFrame = 0.0, _pp_avgFps = 0.0;
+    double _pp_accLimiter = 0.0, _pp_avgLimiter = 0.0;
+
+    // Frame-period histogram (see Pop3Screen::FrameStats).
+    const int      _pp_histBins     = 501;     // 500 x 0.5 ms + overflow
+    const double   _pp_histBinMs    = 0.5;
+    unsigned       _pp_hist[_pp_histBins] = {};
+    unsigned       _pp_histFrames   = 0;
 
     // Suppress the once/sec [frametime] fps log line by default - it spammed
     // the debug output. Set true to re-enable. The averages above are still
@@ -223,6 +230,44 @@ void Pop3Screen::getFrameTimingMs(double& convertUpload, double& hwDraw,
     present       = _pp_avgPresent;
     frameTotal    = _pp_avgFrame;
     fps           = _pp_avgFps;
+}
+
+double Pop3Screen::getLimiterWaitMs()
+{
+    return _pp_avgLimiter;
+}
+
+void Pop3Screen::resetFrameStats()
+{
+    for (int i = 0; i < _pp_histBins; ++i)
+        _pp_hist[i] = 0;
+    _pp_histFrames = 0;
+}
+
+Pop3Screen::FrameStats Pop3Screen::getFrameStats()
+{
+    FrameStats s;
+    s.frames = _pp_histFrames;
+    if (_pp_histFrames == 0)
+        return s;
+
+    const unsigned t50 = (_pp_histFrames * 50u + 99u) / 100u;
+    const unsigned t95 = (_pp_histFrames * 95u + 99u) / 100u;
+    const unsigned t99 = (_pp_histFrames * 99u + 99u) / 100u;
+    const int over33Bin = (int)(33.0 / _pp_histBinMs);
+    unsigned cum = 0, over = 0;
+    bool got50 = false, got95 = false, got99 = false;
+    for (int i = 0; i < _pp_histBins; ++i)
+    {
+        cum += _pp_hist[i];
+        const double mid = ((double)i + 0.5) * _pp_histBinMs;
+        if (!got50 && cum >= t50) { s.p50Ms = mid; got50 = true; }
+        if (!got95 && cum >= t95) { s.p95Ms = mid; got95 = true; }
+        if (!got99 && cum >= t99) { s.p99Ms = mid; got99 = true; }
+        if (i >= over33Bin) over += _pp_hist[i];
+    }
+    s.shareOver33Ms = (double)over / (double)_pp_histFrames;
+    return s;
 }
 // Device identity latch readers - see the latch block near the top of this
 // file. All valid after destroy(); "" / 0 / -1 before the first createDevice.
@@ -788,6 +833,7 @@ void Pop3Screen::present(const unsigned char* pixels, int pitch,
     }
 
     const long long _pp_tDraw1 = _pp_qpc();   // HW draw done
+    long long _pp_tCapDone = _pp_tDraw1;      // limiter wait finished
 
     // Optional CPU frame cap (only meaningful with vsync off).
     if (!s_vsync && s_maxFps > 0)
@@ -798,6 +844,7 @@ void Pop3Screen::present(const unsigned char* pixels, int pitch,
             if (_pp_targetMs - _pp_ms(_pp_lastCapTicks, _pp_qpc()) > 2.0) Sleep(1);
         }
         _pp_lastCapTicks = _pp_qpc();
+        _pp_tCapDone = _pp_lastCapTicks;
     }
 
     { ZoneScopedN("render.d3d9.present"); s_pDevice->Present(nullptr, nullptr, nullptr, nullptr); }
@@ -814,7 +861,15 @@ void Pop3Screen::present(const unsigned char* pixels, int pitch,
     // --- accumulate rolling 1s frame-timing (LOCAL-ONLY diagnostic) ---
     _pp_accConvert += _pp_ms(_pp_tConv0, _pp_tConv1);
     _pp_accDraw    += _pp_ms(_pp_tConv1, _pp_tDraw1);
-    _pp_accPresent += _pp_ms(_pp_tDraw1, _pp_tPres1);
+    _pp_accPresent += _pp_ms(_pp_tCapDone, _pp_tPres1);
+    _pp_accLimiter += _pp_ms(_pp_tDraw1, _pp_tCapDone);
+    if (_pp_framePeriodMs > 0.0)
+    {
+        int bin = (int)(_pp_framePeriodMs / _pp_histBinMs);
+        if (bin > _pp_histBins - 1) bin = _pp_histBins - 1;
+        _pp_hist[bin]++;
+        _pp_histFrames++;
+    }
     _pp_accFrame   += _pp_framePeriodMs;
     _pp_accCount++;
     if (_pp_winStart == 0) _pp_winStart = _pp_fpNow;
@@ -823,13 +878,14 @@ void Pop3Screen::present(const unsigned char* pixels, int pitch,
         _pp_avgConvert = _pp_accConvert / _pp_accCount;
         _pp_avgDraw    = _pp_accDraw    / _pp_accCount;
         _pp_avgPresent = _pp_accPresent / _pp_accCount;
+        _pp_avgLimiter = _pp_accLimiter / _pp_accCount;
         _pp_avgFrame   = _pp_accFrame   / _pp_accCount;
         _pp_avgFps     = _pp_avgFrame > 0.0 ? 1000.0 / _pp_avgFrame : 0.0;
         if (_pp_logFps)
         Pop3Debug::trace("[frametime] fps=%.1f frame=%.2fms | convert+upload=%.2f draw=%.2f present=%.2f  (n=%d vsync=%d maxfps=%d)\n",
                          _pp_avgFps, _pp_avgFrame, _pp_avgConvert, _pp_avgDraw, _pp_avgPresent,
                          _pp_accCount, s_vsync ? 1 : 0, s_maxFps);
-        _pp_accConvert = _pp_accDraw = _pp_accPresent = _pp_accFrame = 0.0;
+        _pp_accConvert = _pp_accDraw = _pp_accPresent = _pp_accFrame = _pp_accLimiter = 0.0;
         _pp_accCount = 0;
         _pp_winStart = _pp_tPres1;
     }
