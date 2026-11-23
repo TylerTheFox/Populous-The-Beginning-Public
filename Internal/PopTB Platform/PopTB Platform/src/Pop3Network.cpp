@@ -865,7 +865,7 @@ void Pop3Network::send_players(int to_id)
             }
             buf[p + 0] = static_cast<char>(player.second.uniquePlayerId);
             //buf[p + 1] = player.dwFlags;
-            buf[p + 1] = player.second.host;
+            buf[p + 1] = host_flag_byte(player.second);
             std::char_traits<UNICODE_CHAR>::copy(reinterpret_cast<UNICODE_CHAR *>(&buf[p + 2]), &player.second.name[0], MAX_PLAYER_NAME_LEN);
             buf[0]++;
             p += REC;
@@ -888,7 +888,7 @@ void Pop3Network::send_add_player(SWORD player_id)
         {
             buf[0] = static_cast<char>(player.second.uniquePlayerId);
             //buf[1] = player.dwFlags;
-            buf[1] = player.second.host;
+            buf[1] = host_flag_byte(player.second);
             std::char_traits<UNICODE_CHAR>::copy(reinterpret_cast<UNICODE_CHAR *>(&buf[2]), &player.second.name[0], MAX_PLAYER_NAME_LEN);
             break;
         }
@@ -954,9 +954,10 @@ void Pop3Network::add_players(const char * peer_address, UWORD peer_port, char *
         if (listed_count < NETWORK_NUMBER_PLAYERS + 1)
             listed[listed_count++] = player_number;
         bool is_host = buf[1] > 0;
+        const DWORD caps = (buf[1] == 2) ? POP3NETWORK_PLAYERCAPS_HEADLESS_HOST : 0;
         if (is_host)
         {
-            add_player(peer_address, peer_port, player_number, is_host, reinterpret_cast<UNICODE_CHAR*>(&buf[2]));
+            add_player(peer_address, peer_port, player_number, is_host, reinterpret_cast<UNICODE_CHAR*>(&buf[2]), caps);
         }
         else
         {
@@ -987,7 +988,16 @@ void Pop3Network::add_players(const char * peer_address, UWORD peer_port, char *
 }
 
 #define PLAYER_SLOT_INVALID -1
-SWORD Pop3Network::add_player(const char * peer_address, UWORD peer_port, SWORD player_number, bool is_host, UNICODE_CHAR * player_name)
+// Host flag byte for the roster wire records: 0 = not the host, 1 = host,
+// 2 = host running headless. Only the host writes records.
+char Pop3Network::host_flag_byte(const POP3NETWORK_PLAYERINFO& player) const
+{
+    if (!player.host)
+        return 0;
+    return (am_host && GamePtrs.Headless && *GamePtrs.Headless) ? 2 : 1;
+}
+
+SWORD Pop3Network::add_player(const char * peer_address, UWORD peer_port, SWORD player_number, bool is_host, UNICODE_CHAR * player_name, DWORD extra_caps)
 {
     Poco::Mutex::ScopedLock lock(players_mu);
     Pop3Debug::trace("Adding player %d on ip %s:%d (%d) %ls", player_number, peer_address, peer_port, is_host, player_name);
@@ -1028,6 +1038,8 @@ SWORD Pop3Network::add_player(const char * peer_address, UWORD peer_port, SWORD 
 
         strncpy(existing.address, peer_address, MAX_ADDRESS);
         existing.port = peer_port;
+        if (is_host)
+            existing.dwFlags = (existing.dwFlags & ~POP3NETWORK_PLAYERCAPS_HEADLESS_HOST) | extra_caps;
 
         return existing.uniquePlayerId;
     }
@@ -1137,7 +1149,7 @@ SWORD Pop3Network::add_player(const char * peer_address, UWORD peer_port, SWORD 
     // Slot SPECTATOR_SLOT is reserved exclusively for spectators, so the
     // spectator cap is a pure function of the slot number: every peer derives
     // it identically, with no change to the on-wire player record.
-    player.dwFlags = (player_number >= NETWORK_NUMBER_PLAYERS) ? POP3NETWORK_PLAYERCAPS_SPECTATOR : 0;
+    player.dwFlags = ((player_number >= NETWORK_NUMBER_PLAYERS) ? POP3NETWORK_PLAYERCAPS_SPECTATOR : 0) | extra_caps;
     std::char_traits<UNICODE_CHAR>::copy(&player.name[0], player_name, MAX_PLAYER_NAME_LEN);
     player.name[MAX_PLAYER_NAME_LEN - 1] = '\0';
     player.blocked = false;// this->isBlocked(player.name);
@@ -1493,7 +1505,8 @@ void Pop3Network::ParsePacket(char * buffer, DWORD buf_size, const char * peer_a
         if (from_id < 0) return;
         player_number = /*(buffer[2] == 255) ? -1 :*/ buffer[2];
         is_host = buffer[3] > 0;
-        add_player("", 0, player_number, is_host, reinterpret_cast<UNICODE_CHAR*>(&buffer[4]));
+        add_player("", 0, player_number, is_host, reinterpret_cast<UNICODE_CHAR*>(&buffer[4]),
+                   (buffer[3] == 2) ? POP3NETWORK_PLAYERCAPS_HEADLESS_HOST : 0);
         break;
 
     case Pop3NetworkTypes::HOST_DELETE_PLAYER:

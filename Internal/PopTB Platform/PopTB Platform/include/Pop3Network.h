@@ -56,6 +56,10 @@ typedef void (NET_CALLBACK *NetworkPingCallback)(WORD id, WORD seq, DWORD rondtr
 #define MAX_PACKET_SIZE                     (3206)
 #define MAX_ADDRESS                         (50)
 #define	POP3NETWORK_PLAYERCAPS_SPECTATOR	(1<<2)
+// Set on the host's roster entry when the host runs headless (a hostbot with no
+// UI). It rides in the host flag byte of HOST_PLAYERS / HOST_ADD_PLAYER (1 =
+// host, 2 = headless host), so the record layout is unchanged.
+#define	POP3NETWORK_PLAYERCAPS_HEADLESS_HOST	(1<<3)
 
 enum class Pop3NetworkTypes
 {
@@ -155,6 +159,7 @@ struct POP3NETWORK_GAMEDATA
     UBYTE*          GameMode;
     ULONG*          NetMyPlayerNumber;
     UBYTE*          NetLobbied;
+    UBYTE*          Headless;           // non-zero when this process runs headless (may be null)
     // Lobby size cap (2-8) chosen at create time; 0 = uncapped (all 8 game
     // slots). Enforced host-side in check_join_request; spectators exempt.
     UBYTE           MaxPlayers;
@@ -508,7 +513,8 @@ protected:
     int                                             m_lobby_close_left = 0;           // net thread: LOBBY_CLOSE resends remaining (UDP is lossy)
 
     void                                            ParsePacket(char* buffer, DWORD buf_size, const char* peer_address, UWORD peer_port);
-    SWORD                                           add_player(const char* peer_address, UWORD peer_port, SWORD player_number, bool is_host, UNICODE_CHAR* player_name);
+    SWORD                                           add_player(const char* peer_address, UWORD peer_port, SWORD player_number, bool is_host, UNICODE_CHAR* player_name, DWORD extra_caps = 0);
+    char                                            host_flag_byte(const POP3NETWORK_PLAYERINFO& player) const;
     void                                            SendPointers(const char* peer_address, UWORD peer_port);
     void                                            send_join_request() const;
     void                                            add_packet_info(const PacketInfo & pi) const;

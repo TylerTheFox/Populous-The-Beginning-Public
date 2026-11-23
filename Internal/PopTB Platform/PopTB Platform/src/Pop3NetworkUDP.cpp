@@ -337,7 +337,8 @@ void Pop3NetworkUDP::RunServer()
         }
         else
         {
-            add_player("", 0, *GamePtrs.RequestedPlayerNum, true, const_cast<UNICODE_CHAR*>(my_name.c_str()));
+            add_player("", 0, *GamePtrs.RequestedPlayerNum, true, const_cast<UNICODE_CHAR*>(my_name.c_str()),
+                       (GamePtrs.Headless && *GamePtrs.Headless) ? POP3NETWORK_PLAYERCAPS_HEADLESS_HOST : 0);
             am_host = true;
         }
 
