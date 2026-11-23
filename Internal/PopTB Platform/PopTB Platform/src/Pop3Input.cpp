@@ -24,6 +24,9 @@ Pop3InputKey               Pop3Input::_waitKey = LB_KEY_NONE;
 Pop3InputGameData          Pop3Input::_ptrs;
 Pop3MouseWheel             Pop3Input::_mouseWheel = { 0.0f, 0.0f };
 
+// Pending lead byte of a DBCS character typed as two WM_CHAR messages.
+static unsigned char s_ansiLead = 0;
+
 enum key_flags
 {
     SHIFT = SHIFT_FLAG,
@@ -97,6 +100,7 @@ void Pop3Input::setKeyDownState(const Pop3InputKey & key, const bool & b)
 
 void Pop3Input::resetKeys()
 {
+    s_ansiLead = 0;   // a half-typed DBCS character must not pair with the next focus's first byte
     if (_ptrs.PDT)
     {
         if (_ptrs.PDT->OnKeyChange)
@@ -330,7 +334,7 @@ void Pop3Input::handleTextInput(wchar_t wide, char ansi)
 // value). Convert to UTF-16 here so no consumer sees a sign-extended byte.
 void Pop3Input::handleAnsiChar(Pop3WParam wParam)
 {
-    static unsigned char lead = 0;
+    unsigned char& lead = s_ansiLead;
     unsigned char bytes[2] = {};
     int count = 0;
 
