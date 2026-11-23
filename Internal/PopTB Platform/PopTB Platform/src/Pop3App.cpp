@@ -231,8 +231,8 @@ void Pop3App::ProcessWindowsMessages()
 		DispatchMessage(&msg);
 	}
 	// Windows silently drops cursor clips on system gestures (touch keyboard,
-	// shell overlays) with no message to hook - re-assert once per pump.
-	// ClipCursor on an unchanged rect is cheap and idempotent (0002600).
+	// shell overlays) with no message to hook - check the live clip once per
+	// pump. ClipCursor itself only runs when the clip changed or was dropped.
 	reassertCursorClip();
 #endif
 }
@@ -267,6 +267,13 @@ Pop3WindowHandle Pop3App::getHwnd()
 // WM_SIZE / WM_MOVE below. No-op in fullscreen (the clip would cover the
 // whole monitor anyway) and on minimised windows (zero-size client rect).
 static bool _cursorClipped = false;
+// ClipCursor re-applies the clip and the cursor position from the calling
+// thread, so calling it every pump disturbs the OS pointer's own updates. The
+// pump instead compares the rect it wants and the rect the OS reported storing
+// for it (desktop-clamped, DPI-rounded) with the live clip, and only calls
+// ClipCursor when either differs.
+static RECT _clipWantRc = { 0, 0, 0, 0 };
+static RECT _clipLiveRc = { 0, 0, 0, 0 };
 
 // The _active flag is optimistic: it starts TRUE before any activation
 // message arrives, and WM_SIZE/SIZE_RESTORED sets it during the window's own
@@ -305,7 +312,14 @@ static void clipCursorToClientRect(HWND hWnd)
     if (!ClientToScreen(hWnd, &br)) return;
     if (br.x <= tl.x || br.y <= tl.y) return;
     RECT screenRc = { tl.x, tl.y, br.x, br.y };
+    RECT liveRc;
+    if (_cursorClipped && EqualRect(&screenRc, &_clipWantRc) &&
+        GetClipCursor(&liveRc) && EqualRect(&liveRc, &_clipLiveRc))
+        return;
     ClipCursor(&screenRc);
+    _clipWantRc = screenRc;
+    if (!GetClipCursor(&_clipLiveRc))
+        SetRectEmpty(&_clipLiveRc);
     _cursorClipped = true;
 }
 
