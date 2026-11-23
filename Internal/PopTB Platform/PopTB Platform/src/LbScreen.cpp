@@ -449,16 +449,12 @@ TbError LbScreen_SetMode(UINT nWidth, UINT nHeight, UINT nDepth, ULONG flags, co
             SWP_FRAMECHANGED | SWP_SHOWWINDOW);
     }
 
+    // A failed device create keeps the software surfaces (plain heap memory): callers draw into
+    // them regardless. present() is a no-op without a device; the next LbScreen_SetMode releases them.
     if (!Pop3Screen::isReady())
     {
         if (!Pop3Screen::create(_lbhWndMain, nWidth, nHeight, windowed, borderless))
-        {
-            free(_lbFrontSurface.SurfaceArea.mpData);
-            free(_lbBackSurface.SurfaceArea.mpData);
-            _lbFrontSurface.SurfaceArea.mpData = NULL;
-            _lbBackSurface.SurfaceArea.mpData = NULL;
             return LB_ERROR;
-        }
     }
     else if (!windowed || !Pop3Screen::isWindowed())
     {
@@ -468,13 +464,7 @@ TbError LbScreen_SetMode(UINT nWidth, UINT nHeight, UINT nDepth, ULONG flags, co
         // matchWindowSizeToBackbuffer.
         Pop3Screen::destroy();
         if (!Pop3Screen::create(_lbhWndMain, nWidth, nHeight, windowed, borderless))
-        {
-            free(_lbFrontSurface.SurfaceArea.mpData);
-            free(_lbBackSurface.SurfaceArea.mpData);
-            _lbFrontSurface.SurfaceArea.mpData = NULL;
-            _lbBackSurface.SurfaceArea.mpData = NULL;
             return LB_ERROR;
-        }
     }
 
     // Latch the mode we actually applied. Placed AFTER the create/recreate

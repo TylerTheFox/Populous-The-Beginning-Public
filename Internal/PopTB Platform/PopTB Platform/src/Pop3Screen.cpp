@@ -289,7 +289,12 @@ bool Pop3Screen::create(void* hWnd, int backbufferWidth, int backbufferHeight, b
     }
 
     if (!createDevice())
+    {
+        // Each create() makes a fresh IDirect3D9: release it so failed attempts do not leak one each.
+        s_pD3D->Release();
+        s_pD3D = nullptr;
         return false;
+    }
 
     s_ready = true;
 
