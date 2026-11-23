@@ -83,7 +83,11 @@ enum class Pop3NetworkTypes
     // state to Ready so the lobby UI unsticks and the Sync button returns.
     // Appended at the enum tail: wire-compatible within a build, and MP
     // already requires identical builds (version-gated join).
-    HOST_TRANSFER_ABORTED
+    HOST_TRANSFER_ABORTED,
+    // Client -> host: resend the roster (HOST_PLAYERS) to me. Appended at the
+    // enum tail like HOST_TRANSFER_ABORTED: an unknown type is dropped by the
+    // default case, and the exact-build join gate keeps both ends in step.
+    CLIENT_REQUEST_PLAYERS
 };
 
 enum class Pop3ErrorStatusCodes
@@ -298,6 +302,9 @@ public:
     // Player managment Functions.
     BOOL                                            GetPlayerInfo(POP3NETWORK_PLAYERINFO* player);
     void                                            EnableNewPlayers(BOOL allow_new_players);
+    // Client: ask the host for a fresh roster. The reply (HOST_PLAYERS) also
+    // drops locally held game-slot entries the host no longer lists.
+    void                                            RequestRoster();
     void                                            RemovePlayer(SWORD player_id);
     void                                            initGamePtrs(const struct POP3NETWORK_GAMEDATA & gd);
 
@@ -525,6 +532,11 @@ private:
     // the shared gnsi.Net.PlayerInfo[] layout is unchanged.
     std::map<SWORD, ULONGLONG> m_spectator_last_contact;
     ULONGLONG                  m_last_spectator_sweep_ms = 0;
+
+    // Host: last CLIENT_REQUEST_PLAYERS service time per peer (network thread
+    // only). Client: set by RequestRoster, consumed by the HOST_PLAYERS reply.
+    std::map<SWORD, ULONGLONG> m_roster_request_ms;
+    std::atomic<bool>          m_roster_reconcile{ false };
 
     bool                                            is_host_peer(SWORD id);
 

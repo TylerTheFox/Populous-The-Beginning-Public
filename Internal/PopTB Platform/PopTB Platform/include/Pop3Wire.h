@@ -26,6 +26,7 @@
 // ============================================================================
 
 #include <cstdint>
+#include <cstddef>
 
 // ---- build-flavor knobs ----------------------------------------------------
 // The game's Build.h sets CM_PERFORM_SYNC_CHECKING / _LARGE_ (dev builds use
@@ -293,6 +294,9 @@ struct ServerLevelPacket
     PW_U8   FeatureSettings[POP3WIRE_FEATURE_COUNT];
     PW_U8   AllyStatus[POP3WIRE_NETWORK_NUMBER_PLAYERS];
     PW_U8   ReadyStatus[POP3WIRE_NETWORK_NUMBER_PLAYERS];
+    // Bit i set = game slot i is occupied on the host. Sits in the padding that
+    // aligns Seed, so the struct size and every other offset are unchanged.
+    PW_U16  PlayerMask;
     PW_S32  Seed;
     PW_U16  BuildingLimit;
     PW_U16  PopulationLimit;
@@ -397,6 +401,7 @@ static_assert(sizeof(ServerQuittingPacket) == 8, "ServerQuittingPacket wire size
 static_assert(sizeof(ClientLevelDenyPacket) == 8, "ClientLevelDenyPacket wire size");
 static_assert(sizeof(ClientRequestSyncPacket) == 8, "ClientRequestSyncPacket wire size");
 static_assert(sizeof(ResyncDataPacket) == 412, "ResyncDataPacket wire size");
+static_assert(offsetof(ServerLevelPacket, PlayerMask) == 130 && offsetof(ServerLevelPacket, Seed) == 132, "ServerLevelPacket PlayerMask must occupy the pad before Seed");
 static_assert(sizeof(ServerLevelPacket) == 232, "ServerLevelPacket wire size"); // 2026-07-17: POP3WIRE_FEATURE_COUNT 31->32 (CAP_MAX_MANA) - FeatureSettings[32] grows the array 1 byte but shrinks the pre-Seed pad 3->2, so Seed still lands at offset 132: total unchanged at 232
 
 #if POP3WIRE_SYNC_CHECKING && POP3WIRE_LARGE_SYNC_CHECKING

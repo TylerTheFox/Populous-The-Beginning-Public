@@ -253,6 +253,14 @@ void Pop3Network::EnableNewPlayers(BOOL allow_new_players)
     allow_joiners = allow_new_players;
 }
 
+void Pop3Network::RequestRoster()
+{
+    if (am_host)
+        return;
+    m_roster_reconcile.store(true);
+    Send(NET_SERVERPLAYERS, Pop3NetworkTypes::CLIENT_REQUEST_PLAYERS);
+}
+
 void Pop3Network::RemovePlayer(SWORD player_id)
 {
     Pop3Debug::trace("Player %d has been removed from the server.", player_id);
@@ -932,11 +940,19 @@ void Pop3Network::add_players(const char * peer_address, UWORD peer_port, char *
     if (static_cast<DWORD>(count) > max_by_size)
         count = static_cast<int>(max_by_size);
 
+    // A reply to RequestRoster is the host's complete list of game slots: entries
+    // we still hold for slots it no longer lists are stale (a lost delete).
+    const bool reconcile = m_roster_reconcile.exchange(false) && count > 0;
+    SWORD listed[NETWORK_NUMBER_PLAYERS + 1];
+    int listed_count = 0;
+
     char* buf = &buffer[1];
     // i increments over the number of players in data packet, not player IDs
     for (int i = 0; i < count; i++)
     {
         SWORD player_number = /*(buf[0] == 255) ? -1 :*/ buf[0];
+        if (listed_count < NETWORK_NUMBER_PLAYERS + 1)
+            listed[listed_count++] = player_number;
         bool is_host = buf[1] > 0;
         if (is_host)
         {
@@ -948,6 +964,25 @@ void Pop3Network::add_players(const char * peer_address, UWORD peer_port, char *
         }
         // player data = 2 + MAX_PLAYER_NAME_LEN
         buf += REC;
+    }
+
+    if (reconcile)
+    {
+        Poco::Mutex::ScopedLock lock(players_mu);
+        for (auto it = players.begin(); it != players.end();)
+        {
+            bool keep = (it->first == my_name) || it->second.uniquePlayerId < 0
+                     || it->second.uniquePlayerId >= NETWORK_NUMBER_PLAYERS;
+            for (int k = 0; !keep && k < listed_count; k++)
+                keep = (listed[k] == it->second.uniquePlayerId);
+            if (keep)
+                ++it;
+            else
+            {
+                Pop3Debug::trace("Roster: dropping %ls, the host no longer lists id %d", it->first.c_str(), (int)it->second.uniquePlayerId);
+                it = players.erase(it);
+            }
+        }
     }
 }
 
@@ -1469,6 +1504,21 @@ void Pop3Network::ParsePacket(char * buffer, DWORD buf_size, const char * peer_a
             break;
         remove_player_impl(buffer[2]);
         break;
+
+    case Pop3NetworkTypes::CLIENT_REQUEST_PLAYERS:
+    {
+        // Only a registered peer is answered, and at most twice a second each:
+        // the reply is a full roster datagram.
+        if (!am_host || from_id < 0)
+            return;
+        const ULONGLONG now = GetCurrentMs();
+        ULONGLONG& last = m_roster_request_ms[from_id];
+        if (last && now - last < 500)
+            break;
+        last = now;
+        send_players(from_id);
+        break;
+    }
 
     case Pop3NetworkTypes::POP_DATA:
         if (from_id < 0) return;
