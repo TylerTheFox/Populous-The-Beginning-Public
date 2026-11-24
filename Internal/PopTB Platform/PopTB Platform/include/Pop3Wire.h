@@ -118,6 +118,8 @@ static_assert(sizeof(PW_U8) == 1 && sizeof(PW_S16) == 2 && sizeof(PW_U16) == 2, 
 #define CLIENT_MANIFEST_PACKET						(29)	// turn-1 compat gate: client announces its PeerCompatManifest
 #define CLIENT_SEED_ACK_PACKET						(30)	// 0000530: client echoes the seed it applied from the host's START
 #define SERVER_START_NOTICE_PACKET					(31)	// host tells the lobby why a Start press was refused; each client words it in its own language
+#define CLIENT_INPUT_PACKET							(32)	// client -> host: local actions not yet folded into a turn, oldest first
+#define SERVER_INPUT_ACK_PACKET						(33)	// host -> client: highest client input sequence folded into a turn
 
 #define	PACKET_COMPRESS_FLAG						(1<<7)	// set if packet is compressed
 
@@ -383,6 +385,44 @@ struct ServerStartNoticePacket
     PW_U8 Pad;
 };
 
+// CLIENT_INPUT_PACKET is sent with only its first Count items; the host folds
+// at most one action per player into each turn it assembles. Seq numbers are
+// per Epoch (a client-chosen session nonce) and strictly consecutive; a packet
+// repeats every action the host has not yet acknowledged as folded, so a lost
+// datagram is recovered by the next one. IssueTurn is the client's game turn
+// when the action was made: the host never folds it into an earlier turn.
+#define NET_INPUT_MAX_ITEMS (16)
+
+struct NetInputItem
+{
+    PW_U32 Seq;
+    PW_U32 IssueTurn;
+    PW_S32 Data1;
+    PW_S32 Data2;
+    PW_S32 Data3;
+    PW_U8  Action;
+    PW_U8  Flags;
+    PW_U8  Pad[2];
+};
+
+struct ClientInputPacket
+{
+    PW_U8  PacketType;
+    PW_U8  PlayerNumber;
+    PW_U8  Count;
+    PW_U8  Pad;
+    PW_U32 Epoch;
+    NetInputItem Items[NET_INPUT_MAX_ITEMS];
+};
+
+struct ServerInputAckPacket
+{
+    PW_U8  PacketType;
+    PW_U8  Pad[3];
+    PW_U32 Epoch;
+    PW_U32 FoldedSeq;
+};
+
 // ---- layout pins ------------------------------------------------------------
 // Sizes as produced by 32-bit MSVC natural alignment - the wire truth. Any
 // compiler/platform/arch that disagrees fails HERE, not on the wire.
@@ -395,6 +435,9 @@ static_assert(sizeof(PingDataPacket) == 22, "PingDataPacket wire size");
 static_assert(sizeof(ClientChangeReqPacket) == 2, "ClientChangeReqPacket wire size");
 static_assert(sizeof(ServerChangePacket) == 11, "ServerChangePacket wire size");
 static_assert(sizeof(ServerStartNoticePacket) == 4, "ServerStartNoticePacket wire size");
+static_assert(sizeof(NetInputItem) == 24, "NetInputItem wire size");
+static_assert(offsetof(ClientInputPacket, Items) == 8 && sizeof(ClientInputPacket) == 392, "ClientInputPacket wire size");
+static_assert(sizeof(ServerInputAckPacket) == 12, "ServerInputAckPacket wire size");
 static_assert(sizeof(ResyncReqPacket) == 8, "ResyncReqPacket wire size");
 static_assert(sizeof(LostGTReqPacket) == 8, "LostGTReqPacket wire size");
 static_assert(sizeof(ServerQuittingPacket) == 8, "ServerQuittingPacket wire size");
