@@ -50,6 +50,18 @@ bool                Pop3Screen::s_debugBackbufferPink = false;
 bool                Pop3Screen::s_vsync               = true;   // default: vsync on
 int                 Pop3Screen::s_maxFps              = 0;
 bool                Pop3Screen::s_maintas             = false;  // ddraw.ini maintas (letterbox)
+bool                Pop3Screen::s_exclusiveNative       = false;  // ddraw.ini exclusivenative
+bool                Pop3Screen::s_exclusiveNativeActive = false;
+bool                Pop3Screen::s_exclusiveNativeFailed = false;
+// Refresh rate (Hz) of the desktop-mode exclusive device; valid while
+// s_exclusiveNativeActive.
+static UINT         s_exclusiveRefreshHz              = 0;
+// Game framebuffer size the ordinary exclusive mode would use; kept current by
+// create() and present().
+static int          s_gameFbWidth                     = 0;
+static int          s_gameFbHeight                    = 0;
+// HRESULT of the last CreateDevice attempt.
+static HRESULT      s_lastCreateHr                    = S_OK;
 IDirect3DTexture9*      Pop3Screen::s_pIndexTex       = nullptr;
 IDirect3DTexture9*      Pop3Screen::s_pPaletteTex     = nullptr;
 IDirect3DPixelShader9*  Pop3Screen::s_pPalettePS      = nullptr;
@@ -123,6 +135,69 @@ namespace {
     bool   _pp_logFps = false;
 }
 
+// Refresh rate for a FULLSCREEN present-parameters block. A windowed block
+// must carry 0.
+static UINT exclusiveRefreshRate(bool exclusiveNativeActive)
+{
+    return exclusiveNativeActive ? s_exclusiveRefreshHz : D3DPRESENT_RATE_DEFAULT;
+}
+
+// A device refusal that says the display mode itself cannot be set, as
+// opposed to a transient one (for example the previous device still being
+// released).
+static bool modeRefusal(HRESULT hr)
+{
+    return hr == D3DERR_INVALIDCALL || hr == D3DERR_NOTAVAILABLE;
+}
+
+// The exclusive mode that equals the current desktop mode: same size, an
+// X8R8G8B8 entry (the backbuffer format), refresh nearest the desktop's. A
+// desktop in any other format (10-bit, HDR) or at a size that is not an
+// enumerated X8R8G8B8 mode returns false so the caller keeps the ordinary
+// exclusive path. An unreadable desktop refresh selects the runtime's default
+// rate.
+static bool findDesktopExclusiveMode(IDirect3D9* d3d, UINT& width, UINT& height, UINT& refreshHz)
+{
+    D3DDISPLAYMODE cur;
+    if (!d3d || FAILED(d3d->GetAdapterDisplayMode(D3DADAPTER_DEFAULT, &cur)) ||
+        cur.Width == 0 || cur.Height == 0 || cur.Format != D3DFMT_X8R8G8B8)
+        return false;
+
+    const UINT count = d3d->GetAdapterModeCount(D3DADAPTER_DEFAULT, D3DFMT_X8R8G8B8);
+    bool found = false;
+    UINT bestHz = 0;
+    UINT bestDiff = 0;
+    for (UINT i = 0; i < count; ++i)
+    {
+        D3DDISPLAYMODE m;
+        if (FAILED(d3d->EnumAdapterModes(D3DADAPTER_DEFAULT, D3DFMT_X8R8G8B8, i, &m)))
+            continue;
+        if (m.Width != cur.Width || m.Height != cur.Height)
+            continue;
+        if (cur.RefreshRate == 0)
+        {
+            found = true;
+            bestHz = D3DPRESENT_RATE_DEFAULT;
+            break;
+        }
+        const UINT diff = (m.RefreshRate > cur.RefreshRate) ? (m.RefreshRate - cur.RefreshRate)
+                                                            : (cur.RefreshRate - m.RefreshRate);
+        if (!found || diff < bestDiff || (diff == bestDiff && m.RefreshRate > bestHz))
+        {
+            found = true;
+            bestHz = m.RefreshRate;
+            bestDiff = diff;
+        }
+    }
+    if (!found)
+        return false;
+
+    width = cur.Width;
+    height = cur.Height;
+    refreshHz = bestHz;
+    return true;
+}
+
 void Pop3Screen::setPresentMode(bool vsync, int maxFps)
 {
     s_vsync  = vsync;
@@ -167,9 +242,9 @@ void Pop3Screen::applyPresentMode(bool vsync, int maxFps)
     pp.EnableAutoDepthStencil = TRUE;
     pp.AutoDepthStencilFormat = D3DFMT_D24S8;
     if (!s_windowed)
-        pp.FullScreen_RefreshRateInHz = D3DPRESENT_RATE_DEFAULT;
+        pp.FullScreen_RefreshRateInHz = exclusiveRefreshRate(s_exclusiveNativeActive);
 
-    HRESULT hr = s_pDevice->Reset(&pp);
+    HRESULT hr = (HRESULT)resetDevice(pp);
     if (FAILED(hr))
     {
         // LOST device: do NOT rebuild (an unfocused exclusive CreateDevice
@@ -197,6 +272,15 @@ void Pop3Screen::applyPresentMode(bool vsync, int maxFps)
 
 void Pop3Screen::setMaintainAspect(bool on) { s_maintas = on; }
 bool Pop3Screen::maintainAspect()           { return s_maintas; }
+
+void Pop3Screen::setExclusiveNative(bool on)
+{
+    s_exclusiveNative = on;
+    s_exclusiveNativeFailed = false;
+}
+bool Pop3Screen::exclusiveNative()       { return s_exclusiveNative && !s_exclusiveNativeFailed; }
+bool Pop3Screen::exclusiveNativeActive() { return s_exclusiveNativeActive; }
+bool Pop3Screen::exclusiveNativeFailed() { return s_exclusiveNative && s_exclusiveNativeFailed; }
 
 void Pop3Screen::getPresentRect(int& x, int& y, int& w, int& h)
 {
@@ -311,6 +395,9 @@ bool Pop3Screen::create(void* hWnd, int backbufferWidth, int backbufferHeight, b
     s_windowed = windowed;
     s_fullscreen = !windowed || borderless;
     s_border = windowed && !borderless;
+    s_exclusiveNativeActive = false;
+    s_gameFbWidth = backbufferWidth;
+    s_gameFbHeight = backbufferHeight;
 
     // In windowed mode, set the D3D9 backbuffer to the window's client size
     // so our point-filtered quad handles the upscaling (not the GPU driver).
@@ -334,7 +421,57 @@ bool Pop3Screen::create(void* hWnd, int backbufferWidth, int backbufferHeight, b
         return false;
     }
 
-    if (!createDevice())
+    // Exclusive at the desktop mode (see setExclusiveNative); a refusal falls
+    // back to the ordinary exclusive mode at the game resolution.
+    bool created = false;
+    bool nativeUnsupported = false;
+    if (!windowed && exclusiveNative())
+    {
+        UINT nativeW = 0, nativeH = 0, nativeHz = 0;
+        if (findDesktopExclusiveMode(s_pD3D, nativeW, nativeH, nativeHz))
+        {
+            s_backbufferWidth = (int)nativeW;
+            s_backbufferHeight = (int)nativeH;
+            s_exclusiveRefreshHz = nativeHz;
+            s_exclusiveNativeActive = true;
+            created = createDevice(true);
+            if (!created && !modeRefusal(s_lastCreateHr))
+            {
+                // A device can be refused for a moment while the previous one
+                // is still being released.
+                Sleep(150);
+                created = createDevice(true);
+            }
+            if (created)
+            {
+                Pop3Debug::trace("Pop3Screen: exclusive at the desktop mode %ux%u@%uHz, game framebuffer %dx%d",
+                                 nativeW, nativeH, nativeHz, backbufferWidth, backbufferHeight);
+            }
+            else
+            {
+                nativeUnsupported = modeRefusal(s_lastCreateHr);
+                s_exclusiveNativeActive = false;
+                s_backbufferWidth = backbufferWidth;
+                s_backbufferHeight = backbufferHeight;
+            }
+        }
+        else
+        {
+            nativeUnsupported = true;
+        }
+        if (!created)
+            Pop3Debug::trace("Pop3Screen: desktop-mode exclusive is not available (hr=0x%08X), using the ordinary exclusive mode", (unsigned)s_lastCreateHr);
+    }
+    if (!created)
+    {
+        created = createDevice();
+        // Only a refusal of the mode itself disables the option for the run; a
+        // failure of both modes says nothing about it.
+        if (created && nativeUnsupported)
+            s_exclusiveNativeFailed = true;
+    }
+
+    if (!created)
     {
         // Each create() makes a fresh IDirect3D9: release it so failed attempts do not leak one each.
         s_pD3D->Release();
@@ -352,6 +489,8 @@ bool Pop3Screen::create(void* hWnd, int backbufferWidth, int backbufferHeight, b
 
 void Pop3Screen::destroy()
 {
+    s_exclusiveNativeActive = false;
+
     // Full device teardown (see toggleFullscreen): use the destroy callback so
     // every device-owned resource is released, not just the DEFAULT pool.
     if (s_deviceDestroyCallback)
@@ -379,7 +518,7 @@ bool Pop3Screen::isReady()
 //  Internal device management
 // ---------------------------------------------------------------
 
-bool Pop3Screen::createDevice()
+bool Pop3Screen::createDevice(bool probeDesktopMode)
 {
     D3DPRESENT_PARAMETERS pp;
     ZeroMemory(&pp, sizeof(pp));
@@ -398,7 +537,7 @@ bool Pop3Screen::createDevice()
 
     if (!s_windowed)
     {
-        pp.FullScreen_RefreshRateInHz = D3DPRESENT_RATE_DEFAULT;
+        pp.FullScreen_RefreshRateInHz = exclusiveRefreshRate(s_exclusiveNativeActive);
     }
 
     // Prefer hardware vertex processing: under SWVP the HwGpuLand vs_2_0
@@ -427,6 +566,15 @@ bool Pop3Screen::createDevice()
         &pp,
         &s_pDevice);
 
+    if (FAILED(hr) && probeDesktopMode && modeRefusal(hr))
+    {
+        // The desktop mode itself is refused; another vertex-processing mode
+        // would be refused the same way.
+        s_lastCreateHr = hr;
+        Pop3Debug::trace("Pop3Screen: desktop-mode CreateDevice refused (hr=0x%08X)", (unsigned)hr);
+        return false;
+    }
+
     if (FAILED(hr) && behaviour == D3DCREATE_HARDWARE_VERTEXPROCESSING)
     {
         // An exclusive device can be refused for a moment while the previous
@@ -453,6 +601,7 @@ bool Pop3Screen::createDevice()
         hr = s_pD3D->CreateDevice(D3DADAPTER_DEFAULT, D3DDEVTYPE_HAL,
             (HWND)s_hWnd, behaviour, &pp, &s_pDevice);
     }
+    s_lastCreateHr = hr;
     if (SUCCEEDED(hr))
     {
 
@@ -538,6 +687,28 @@ void Pop3Screen::releaseDevice()
         s_pDevice->Release();
         s_pDevice = nullptr;
     }
+}
+
+long Pop3Screen::resetDevice(D3DPRESENT_PARAMETERS& pp)
+{
+    HRESULT hr = s_pDevice->Reset(&pp);
+    if (hr == D3DERR_INVALIDCALL && s_exclusiveNativeActive)
+    {
+        // The display no longer takes the desktop mode the device was created
+        // at (the desktop changed while the game was in the background). Use
+        // the ordinary exclusive mode at the game resolution from now on.
+        Pop3Debug::trace("Pop3Screen: Reset at the desktop mode %dx%d was rejected, using the ordinary exclusive mode",
+                         s_backbufferWidth, s_backbufferHeight);
+        s_exclusiveNativeActive = false;
+        s_exclusiveNativeFailed = true;
+        s_backbufferWidth = s_gameFbWidth;
+        s_backbufferHeight = s_gameFbHeight;
+        pp.BackBufferWidth = s_backbufferWidth;
+        pp.BackBufferHeight = s_backbufferHeight;
+        pp.FullScreen_RefreshRateInHz = D3DPRESENT_RATE_DEFAULT;
+        hr = s_pDevice->Reset(&pp);
+    }
+    return hr;
 }
 
 bool Pop3Screen::createFramebufferTexture(int width, int height)
@@ -715,6 +886,9 @@ void Pop3Screen::present(const unsigned char* pixels, int pitch,
 
     if (!s_pDevice || !pixels || !palette)
         return;
+
+    s_gameFbWidth = width;
+    s_gameFbHeight = height;
 
     // Handle device lost
     if (handleDeviceLost())
@@ -1068,6 +1242,7 @@ void Pop3Screen::toggleFullscreen()
     // hard exit.
     s_fullscreen = !s_fullscreen;
     s_windowed = true;
+    s_exclusiveNativeActive = false;
 
     HWND hWnd = (HWND)s_hWnd;
 
@@ -1352,8 +1527,10 @@ bool Pop3Screen::handleDeviceLost()
         pp.PresentationInterval = s_vsync ? D3DPRESENT_INTERVAL_ONE : D3DPRESENT_INTERVAL_IMMEDIATE;
         pp.EnableAutoDepthStencil = TRUE;
         pp.AutoDepthStencilFormat = D3DFMT_D24S8;
+        if (!s_windowed)
+            pp.FullScreen_RefreshRateInHz = exclusiveRefreshRate(s_exclusiveNativeActive);
 
-        hr = s_pDevice->Reset(&pp);
+        hr = (HRESULT)resetDevice(pp);
         if (FAILED(hr))
             return true;
 

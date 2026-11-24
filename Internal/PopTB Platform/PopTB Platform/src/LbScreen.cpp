@@ -320,6 +320,8 @@ TbError LbScreen_SetMode(UINT nWidth, UINT nHeight, UINT nDepth, ULONG flags, co
     // one mode that needs it.
     const bool windowed   = (flags & LB_SCREEN_MODE_WINDOWED) != 0;
     const bool borderless = windowed && (flags & LB_SCREEN_MODE_BORDERLESS) != 0;
+    // At the desktop mode the game resolution is only the framebuffer size.
+    const bool nativeExclusive = !windowed && Pop3Screen::exclusiveNative();
 
     _CBINFO cbRestore(_CBINFO::POINTER_BACKUP, (ULONG)0);
     _LbGCBS.EventNotification(LBCB_POINTER_CB_EVENT, &cbRestore);
@@ -330,8 +332,8 @@ TbError LbScreen_SetMode(UINT nWidth, UINT nHeight, UINT nDepth, ULONG flags, co
     // and borderless are Windowed=TRUE D3D devices that present at any client
     // (or desktop) size, so gating them on the game resolution being an
     // enumerated mode would wrongly fail startup on systems that don't
-    // enumerate e.g. 640x480x32.
-    if (!windowed && !LbScreen_IsModeAvailable(nWidth, nHeight, nDepth))
+    // enumerate e.g. 640x480x32. Neither does exclusive at the desktop mode.
+    if (!windowed && !nativeExclusive && !LbScreen_IsModeAvailable(nWidth, nHeight, nDepth))
         return LB_ERROR;
 
     if (_lbhWndCreated)
@@ -394,11 +396,13 @@ TbError LbScreen_SetMode(UINT nWidth, UINT nHeight, UINT nDepth, ULONG flags, co
     _InitialiseSurface(&_lbFrontSurface, nWidth, nHeight, nDepth, flags);
     _InitialiseSurface(&_lbBackSurface, nWidth, nHeight, nDepth, flags);
 
-    // Leaving exclusive at runtime: destroy the exclusive device BEFORE the
+    // Leaving exclusive at runtime, or switching between the ordinary and the
+    // desktop-mode exclusive device: destroy the exclusive device BEFORE the
     // window styling below, so it restores the desktop mode and the
     // GetSystemMetrics calls size against the real desktop (not the still-
     // active exclusive game resolution). The create path below rebuilds.
-    if (Pop3Screen::isReady() && windowed && !Pop3Screen::isWindowed())
+    if (Pop3Screen::isReady() && !Pop3Screen::isWindowed() &&
+        (windowed || nativeExclusive != Pop3Screen::exclusiveNativeActive()))
         Pop3Screen::destroy();
 
     // Adjust window style: borderless vs bordered-window vs exclusive
@@ -445,7 +449,9 @@ TbError LbScreen_SetMode(UINT nWidth, UINT nHeight, UINT nDepth, ULONG flags, co
     {
         DWORD style = WS_POPUP | WS_VISIBLE;
         SetWindowLongA(_lbhWndMain, GWL_STYLE, style);
-        SetWindowPos(_lbhWndMain, HWND_TOP, 0, 0, nWidth, nHeight,
+        SetWindowPos(_lbhWndMain, HWND_TOP, 0, 0,
+            nativeExclusive ? GetSystemMetrics(SM_CXSCREEN) : (int)nWidth,
+            nativeExclusive ? GetSystemMetrics(SM_CYSCREEN) : (int)nHeight,
             SWP_FRAMECHANGED | SWP_SHOWWINDOW);
     }
 
@@ -455,6 +461,11 @@ TbError LbScreen_SetMode(UINT nWidth, UINT nHeight, UINT nDepth, ULONG flags, co
     {
         if (!Pop3Screen::create(_lbhWndMain, nWidth, nHeight, windowed, borderless))
             return LB_ERROR;
+    }
+    else if (nativeExclusive && Pop3Screen::exclusiveNativeActive())
+    {
+        // The desktop-mode device does not depend on the game resolution; the
+        // framebuffer size is re-taken at the next present().
     }
     else if (!windowed || !Pop3Screen::isWindowed())
     {

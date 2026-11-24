@@ -11,6 +11,7 @@ struct IDirect3D9;
 struct IDirect3DDevice9;
 struct IDirect3DTexture9;
 struct IDirect3DPixelShader9;
+struct _D3DPRESENT_PARAMETERS_;
 
 typedef void(__stdcall* Pop3ScreenCallback)(void);
 
@@ -173,6 +174,20 @@ public:
     static void setMaintainAspect(bool on);
     static bool maintainAspect();
 
+    // Exclusive fullscreen at the DESKTOP display mode (ddraw.ini
+    // exclusivenative): the backbuffer is the current adapter mode and the
+    // game framebuffer is scaled into it like borderless, so the monitor is
+    // not switched to the game resolution. Read when an exclusive device is
+    // created; setting it clears an earlier refusal.
+    static void setExclusiveNative(bool on);
+    // The next exclusive device is to be created at the desktop mode.
+    static bool exclusiveNative();
+    // The live exclusive device runs at the desktop mode.
+    static bool exclusiveNativeActive();
+    // Requested, but the display refused it and the ordinary exclusive mode
+    // is in use instead.
+    static bool exclusiveNativeFailed();
+
     // The framebuffer's destination rect inside the backbuffer, i.e. where
     // drawFramebufferQuad will place the SW image this frame. Full
     // backbuffer unless maintas is on and the aspects differ. HW geometry
@@ -264,6 +279,9 @@ private:
     static bool                 s_vsync;          // present interval (config)
     static int                  s_maxFps;         // CPU frame cap, 0 = off
     static bool                 s_maintas;        // letterbox to fb aspect (ddraw.ini maintas)
+    static bool                 s_exclusiveNative;       // exclusive at the desktop mode requested
+    static bool                 s_exclusiveNativeActive; // live device runs at the desktop mode
+    static bool                 s_exclusiveNativeFailed; // desktop mode refused, ordinary exclusive in use
     // GPU palette-lookup path (offloads the per-frame CPU convert).
     static IDirect3DTexture9*      s_pIndexTex;    // L8 indices
     static IDirect3DTexture9*      s_pPaletteTex;  // 256x1 RGBA LUT
@@ -273,7 +291,13 @@ private:
     static bool                 s_gpuPalette;     // GPU path enabled (auto-off on failure)
     static bool                 s_gpuActiveFrame; // GPU path used this frame
 
-    static bool createDevice();
+    // probeDesktopMode: creating the desktop-mode exclusive device; stop at
+    // the first refusal that says the mode itself cannot be set.
+    static bool createDevice(bool probeDesktopMode = false);
+    // Device Reset that drops the desktop-mode exclusive device to the
+    // ordinary one if the display rejects the desktop mode. Returns the
+    // HRESULT of the last Reset.
+    static long resetDevice(_D3DPRESENT_PARAMETERS_& pp);
     static void releaseDevice();
     static bool createFramebufferTexture(int width, int height);
     static void drawFramebufferQuad(bool alphaBlend = false);
